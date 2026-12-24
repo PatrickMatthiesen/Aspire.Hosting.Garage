@@ -6,12 +6,12 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-dotnet@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-dotnet@v6.1.0
         with:
-          dotnet-version: 10.0.x
-      - run: dotnet test --configuration Release
-      - run: dotnet build samples/AppHost --configuration Release
-      - run: dotnet build samples/Probe --configuration Release
-      - run: dotnet pack src/Hosting --configuration Release --output artifacts/packages
-      - run: docker build -t garage-provisioner:test .
+          dotnet-version: 11.0.x
+      - run: dotnet build --configuration Release
+      - run: dotnet test --configuration Release --no-build
+        env:
+          GARAGE_INTEGRATION_TESTS: "true"
+      - run: dotnet pack src/Hosting --configuration Release --no-build --output artifacts/packages

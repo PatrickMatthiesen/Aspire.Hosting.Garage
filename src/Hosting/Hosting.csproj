@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
     <AssemblyName>Subjective.Aspire.Hosting.Garage</AssemblyName>
     <RootNamespace>Garage.Hosting</RootNamespace>
     <PackageId>Subjective.Aspire.Hosting.Garage</PackageId>
@@ -14,6 +15,8 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Aspire.Hosting" />
+    <!-- Aspire 17.0.2 brings in YamlDotNet 18.1.0, which is affected by GHSA-r5w3-c3gf-w53h. -->
+    <PackageReference Include="YamlDotNet" />
     <None Include="../../README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
 </Project>

@@ -11,7 +11,7 @@ public sealed class GarageAdminClient(HttpClient httpClient)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-    public async Task WaitUntilReachableAsync(CancellationToken cancellationToken)
+    public async Task WaitForHealthAsync(bool allowUnconfiguredLayout, CancellationToken cancellationToken)
     {
         Exception? lastError = null;
         for (var attempt = 0; attempt < 10; attempt++)
@@ -19,9 +19,9 @@ public sealed class GarageAdminClient(HttpClient httpClient)
             try
             {
                 using var response = await httpClient.GetAsync("health", cancellationToken);
-                // A fresh Garage node reports 503 until a layout is assigned. Receiving that
-                // response still proves the admin API is ready for provisioning.
-                if (response.IsSuccessStatusCode || response.StatusCode == HttpStatusCode.ServiceUnavailable)
+                // A fresh node reports 503 until we assign its layout. After that, require quorum.
+                if (response.StatusCode == HttpStatusCode.OK ||
+                    (allowUnconfiguredLayout && response.StatusCode == HttpStatusCode.ServiceUnavailable))
                 {
                     return;
                 }
@@ -36,7 +36,7 @@ public sealed class GarageAdminClient(HttpClient httpClient)
             await Task.Delay(TimeSpan.FromMilliseconds(Math.Min(500 * Math.Pow(2, attempt), 5_000)), cancellationToken);
         }
 
-        throw new InvalidOperationException("Garage did not become reachable before the provisioning timeout.", lastError);
+        throw new InvalidOperationException("Garage did not reach the required health state before the provisioning timeout.", lastError);
     }
 
     public async Task EnsureSingleNodeLayoutAsync(long capacityBytes, CancellationToken cancellationToken)
