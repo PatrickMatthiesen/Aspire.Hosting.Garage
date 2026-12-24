@@ -2,7 +2,7 @@
 
 Run [Garage](https://garagehq.deuxfleurs.fr/) S3 object storage in an Aspire application. The integration starts Garage, provisions buckets, and provides connection strings to your services.
 
-Requires .NET 10, Aspire 17.0 or later, and a container runtime.
+The hosting package supports .NET 10 and 11. It requires Aspire 17.0.2 or later and a container runtime. The default Garage image is pinned to v2.6.0.
 
 ## Usage
 
@@ -21,7 +21,7 @@ builder.AddDotnetProject("api", "../Api/Api.csproj")
 
 The API receives `ConnectionStrings:photos` with the S3 endpoint, credentials, region, bucket name, and path-style setting. The same resource graph supports local development and Docker Compose publication.
 
-`WaitFor(garage)` waits for Garage health and successful provisioning of the declared buckets and credentials. You can also use `WaitFor(photos)` to wait on a bucket. Garage starts first so the provisioner can use its admin API. Consumers do not need to reference the provisioner directly.
+`WaitFor(garage)` waits for Garage health and successful provisioning of the declared buckets and credentials. You can also use `WaitFor(photos)` to wait on a bucket. The provisioner can assign the initial layout while Garage reports HTTP 503. It waits for HTTP 200 before setting up keys and buckets. Compose consumers wait for the provisioner to exit successfully.
 
 ## Configuration
 
@@ -48,7 +48,11 @@ The default configuration runs one node with replication factor one. Set `Provis
 - `tests/Hosting.Tests` — integration configuration tests.
 - `samples` — AppHost with an S3 upload/download check.
 
-Run `dotnet test` to test the library, or `aspire start --apphost samples/AppHost/AppHost.csproj` to run the sample.
+Use the .NET 11 SDK to build this repository. Run `dotnet test` for the tests that work without Docker. Set `GARAGE_INTEGRATION_TESTS=true` before running `dotnet test` to include the Docker test that CI runs. It starts the sample with temporary storage and checks authenticated uploads, downloads and deletes in both buckets.
+
+With Docker and the Aspire CLI installed, run `aspire start` from the repository root. The sample builds the provisioner from the checkout and keeps data in the `garage-integration-sample-data` volume. Look for a `GARAGE_PROBE_OK` line for each bucket in the probe logs.
+
+Run `aspire publish -o artifacts/compose` to generate Docker Compose files. Supply the probe and provisioner image names and the Garage parameters in the generated `.env` file before starting Compose. Keep the same credentials when reusing a volume.
 
 Releases publish preview packages to [NuGet.org](https://www.nuget.org/packages/Subjective.Aspire.Hosting.Garage) and [GitHub Releases](https://github.com/PatrickMatthiesen/Aspire.Hosting.Garage/releases), alongside the matching provisioner container. The release workflow uses NuGet Trusted Publishing with the `Subjective` account and a policy bound to `release.yml`. The policy must allow the package ID `Subjective.Aspire.Hosting.Garage`.
 
