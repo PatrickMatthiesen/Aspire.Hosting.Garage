@@ -1,23 +1,25 @@
 using Aspire.Hosting;
+using Aspire.Hosting.ApplicationModel;
+using Garage.Hosting;
 using Microsoft.Extensions.Configuration;
 
 var builder = DistributedApplication.CreateBuilder(args);
 builder.AddDockerComposeEnvironment("compose").WithDashboard(false).ExcludeFromManifest();
-var probe = builder.AddDotnetProject("probe", "../Probe/Probe.csproj");
-if (builder.Configuration.GetValue<bool>("UseExistingStorage"))
+var useExisting = builder.Configuration.GetValue<bool>("UseExistingStorage");
+IResourceBuilder<IResourceWithConnectionString> photos, documents;
+if (useExisting)
 {
-    var storage = builder.AddExistingGarage("storage",
-        builder.AddParameter("existing-storage-url"),
-        builder.AddParameter("existing-storage-region"),
-        builder.AddParameter("existing-storage-access-key-id", secret: true),
-        builder.AddParameter("existing-storage-secret-access-key", secret: true));
-
-    probe.WithReference(storage.AddBucket("photos", builder.Configuration["PhotosBucket"] ?? "sample-photos"))
-        .WithReference(storage.AddBucket("documents", builder.Configuration["DocumentsBucket"] ?? "sample-documents"));
+    var storage = builder.AddExistingGarage("storage");
+    photos = storage.AddBucket("photos", builder.Configuration["PhotosBucket"] ?? "sample-photos");
+    documents = storage.AddBucket("documents", builder.Configuration["DocumentsBucket"] ?? "sample-documents");
 }
 else
 {
-    var storage = builder.AddGarage("storage");
+    var storage = builder.AddGarage("storage", new GarageResourceOptions
+    {
+        UseLegacySharedKey = builder.Configuration.GetValue<bool>("UseLegacySharedKey"),
+        AllowNewKeysOnExistingBuckets = builder.Configuration.GetValue<bool>("AllowNewKeysOnExistingBuckets")
+    });
     if (!builder.Configuration.GetValue<bool>("UseEphemeralStorage"))
     {
         storage.WithDataVolume("garage-integration-sample-data");
@@ -26,10 +28,16 @@ else
     // Exercise the provisioner in this checkout, including before its image is released.
     storage.Resource.Provisioner.WithDockerfile("../..");
 
-    probe.WithReference(storage.AddBucket("photos", "sample-photos"))
-        .WithReference(storage.AddBucket("documents", "sample-documents"))
-        .WithArgs("--round-trip")
-        .WaitFor(storage);
+    photos = storage.AddBucket("photos", "sample-photos");
+    documents = storage.AddBucket("documents", "sample-documents");
+    if (builder.Configuration.GetValue<bool>("TestReadOnlyBucket"))
+        storage.AddBucket("archive", "sample-archive", GarageBucketAccess.ReadOnly);
 }
+
+var probe = builder.AddDotnetProject("probe", "../Probe/Probe.csproj")
+    .WithReference(photos).WaitFor(photos)
+    .WithReference(documents).WaitFor(documents);
+if (!useExisting)
+    probe.WithArgs("--round-trip");
 
 builder.Build().Run();

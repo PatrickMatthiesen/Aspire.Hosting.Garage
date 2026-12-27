@@ -17,8 +17,7 @@ public sealed class ExistingGarageTests
         {
             var builder = DistributedApplication.CreateBuilder(
                 ["--operation", "publish", "--publisher", "manifest", "--output-path", path]);
-            var storage = builder.AddExistingGarage("storage", builder.AddParameter("url"), builder.AddParameter("region"),
-                builder.AddParameter("key", secret: true), builder.AddParameter("secret", secret: true));
+            var storage = builder.AddExistingGarage("storage");
             var photos = storage.AddBucket("photos", "trip-photos");
             builder.AddExecutable("consumer", "dotnet", ".").WithReference(photos);
 
@@ -32,8 +31,11 @@ public sealed class ExistingGarageTests
             Assert.DoesNotContain(resources.EnumerateObject(), entry => entry.Value.TryGetProperty("error", out _));
             Assert.Equal(photos.Resource.ConnectionStringExpression.ValueExpression,
                 resources.GetProperty("photos").GetProperty("connectionString").GetString());
-            var input = resources.GetProperty("secret").GetProperty("inputs").GetProperty("value");
-            Assert.True(input.GetProperty("secret").GetBoolean());
+            foreach (var name in new[] { "existing-storage-access-key-id", "existing-storage-secret-access-key" })
+            {
+                var input = resources.GetProperty(name).GetProperty("inputs").GetProperty("value");
+                Assert.True(input.GetProperty("secret").GetBoolean());
+            }
             Assert.Equal("{photos.connectionString}",
                 resources.GetProperty("consumer").GetProperty("env").GetProperty("ConnectionStrings__photos").GetString());
         }

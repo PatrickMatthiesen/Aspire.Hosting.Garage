@@ -8,7 +8,7 @@ using Xunit;
 
 namespace Garage.Hosting.Tests;
 
-public sealed class GarageIntegrationTests
+public sealed partial class GarageIntegrationTests
 {
     [Fact]
     public async Task ExistingStorageSampleOnlyListsTheConfiguredBuckets()
@@ -57,7 +57,8 @@ public sealed class GarageIntegrationTests
         var testTimeout = TimeSpan.FromMinutes(5);
         using var timeout = new CancellationTokenSource(testTimeout);
         using var builder = await DistributedApplicationTestingBuilder.CreateAsync<Projects.AppHost>(
-            ["--UseExistingStorage=false", "--UseEphemeralStorage=true"], timeout.Token);
+            ["--UseExistingStorage=false", "--UseEphemeralStorage=true", "--UseLegacySharedKey=false",
+             "--TestReadOnlyBucket=false", "--AllowNewKeysOnExistingBuckets=false"], timeout.Token);
         await using var app = await builder.BuildAsync(timeout.Token);
         var notifications = app.ResourceNotifications;
 
@@ -98,7 +99,7 @@ public sealed class GarageIntegrationTests
     private static string DescribeSnapshot(CustomResourceSnapshot snapshot) =>
         $"state {snapshot.State?.Text ?? "unknown"}, exit code {snapshot.ExitCode?.ToString() ?? "unavailable"}";
 
-    private sealed class GarageIntegrationFactAttribute : FactAttribute
+    internal sealed class GarageIntegrationFactAttribute : FactAttribute
     {
         public GarageIntegrationFactAttribute()
         {

@@ -69,25 +69,225 @@ public sealed class GarageAdminClient(HttpClient httpClient)
         await PostJsonAsync("v2/ApplyClusterLayout", new { version = currentVersion + 1 }, cancellationToken);
     }
 
-    public async Task EnsureKeyAsync(string accessKeyId, string secretAccessKey, CancellationToken cancellationToken)
+    private async Task EnsureLegacyBucketsAsync(GarageCredentials sharedKey, string[] bucketNames, CancellationToken cancellationToken)
     {
-        using var response = await httpClient.GetAsync(
-            $"v2/GetKeyInfo?id={Uri.EscapeDataString(accessKeyId)}&showSecretKey=true",
-            cancellationToken);
-        if (response.StatusCode == HttpStatusCode.NotFound)
+        // Check the whole installation first. Losing the AppHost secrets must not create another owner.
+        using var key = await GetOptionalJsonAsync(KeyInfoPath(sharedKey.AccessKeyId), cancellationToken);
+        if (key is not null)
+            ValidateSecret(key.RootElement, sharedKey.SecretAccessKey);
+
+        var pending = new List<(string Name, string? Id)>();
+        var owner = new BucketPermissions(true, true, true);
+        foreach (var name in bucketNames)
         {
-            await PostJsonAsync("v2/ImportKey", new
+            using var bucket = await GetOptionalJsonAsync(BucketInfoPath(name), cancellationToken);
+            if (bucket is null)
             {
-                accessKeyId,
-                secretAccessKey,
-                name = "Aspire application storage"
-            }, cancellationToken);
+                pending.Add((name, null));
+                continue;
+            }
+
+            var grants = bucket.RootElement.GetProperty("keys").EnumerateArray();
+            if (!grants.Any(entry => BucketPermissions.ReadFrom(entry).HasAny))
+            {
+                pending.Add((name, ReadBucketId(bucket.RootElement)));
+                continue;
+            }
+
+            if (key is null || !grants.Any(entry => entry.GetProperty("accessKeyId").GetString() == sharedKey.AccessKeyId
+                && BucketPermissions.ReadFrom(entry) == owner))
+            {
+                throw new InvalidOperationException($"Restore the original shared Garage credentials for '{name}' or explicitly migrate to dedicated keys.");
+            }
+        }
+
+        if (key is null)
+        {
+            using var imported = await ImportKeyAsync(sharedKey.AccessKeyId, sharedKey.SecretAccessKey, cancellationToken);
+        }
+        foreach (var (name, id) in pending)
+        {
+            using var created = id is null ? await CreateBucketAsync(name, cancellationToken) : null;
+            var bucketId = id ?? ReadBucketId(created!.RootElement);
+            using var allowed = await AllowBucketKeyAsync(bucketId, sharedKey.AccessKeyId, owner, cancellationToken);
+        }
+    }
+
+    public async Task EnsureBucketsAsync(GarageProvisioningOptions options, CancellationToken cancellationToken)
+    {
+        if (options.SharedKey is { } sharedKey)
+        {
+            await EnsureLegacyBucketsAsync(sharedKey, options.SharedBuckets, cancellationToken);
             return;
         }
 
-        await EnsureSuccessAsync(response);
-        using var document = await ReadJsonAsync(response, cancellationToken);
-        var existingSecret = document.RootElement.GetProperty("secretAccessKey").GetString();
+        var bucketIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var grant in options.BucketGrants)
+        {
+            await EnsureScopedGrantAsync(grant, options.AllowNewKeysOnExistingBuckets, bucketIds, cancellationToken);
+        }
+    }
+
+    private async Task EnsureScopedGrantAsync(GarageBucketGrant grant, bool allowNewKeys, HashSet<string> bucketIds,
+        CancellationToken cancellationToken)
+    {
+        var state = await ReadScopedGrantAsync(grant, allowNewKeys, expectedBucketId: null, cancellationToken);
+        if (state.BucketId is null)
+        {
+            string? createdBucketId = null;
+            try
+            {
+                using var created = await CreateBucketAsync(grant.BucketName, cancellationToken);
+                createdBucketId = ReadBucketId(created.RootElement);
+            }
+            catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Conflict)
+            {
+                // Another request created the bucket. Apply the same migration check to its current grants.
+            }
+
+            state = await ReadScopedGrantAsync(grant, allowNewKeys, createdBucketId, cancellationToken);
+        }
+
+        var bucketId = state.BucketId ?? throw new InvalidOperationException($"Garage bucket '{grant.BucketName}' could not be found after creation.");
+        if (!bucketIds.Add(bucketId))
+        {
+            throw new InvalidOperationException($"Garage bucket '{grant.BucketName}' resolves to a bucket already configured in another scoped grant.");
+        }
+
+        if (!state.KeyExists)
+        {
+            try
+            {
+                using var imported = await ImportKeyAsync(grant.Key.AccessKeyId, grant.Key.SecretAccessKey, cancellationToken);
+            }
+            catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Conflict)
+            {
+                // Verify the competing import before using the key. A deleted key also conflicts but is unusable.
+            }
+
+            state = await ReadScopedGrantAsync(grant, allowNewKeys, bucketId, cancellationToken);
+            if (!state.KeyExists)
+            {
+                throw new InvalidOperationException($"Garage did not return a usable key for bucket '{grant.BucketName}' after import.");
+            }
+        }
+
+        if (state.HasExactGrant)
+        {
+            return;
+        }
+
+        using var allowed = await AllowBucketKeyAsync(bucketId, grant.Key.AccessKeyId, RequiredPermissions(grant), cancellationToken);
+        var verified = await ReadScopedGrantAsync(grant, allowNewKeys, bucketId, cancellationToken);
+        if (!verified.HasExactGrant)
+        {
+            throw new InvalidOperationException($"Garage did not confirm the requested permissions for bucket '{grant.BucketName}'.");
+        }
+    }
+
+    private async Task<(string? BucketId, bool KeyExists, bool HasExactGrant)> ReadScopedGrantAsync(
+        GarageBucketGrant grant, bool allowNewKeys, string? expectedBucketId, CancellationToken cancellationToken)
+    {
+        using var bucket = await GetOptionalJsonAsync(BucketInfoPath(grant.BucketName), cancellationToken);
+        var bucketId = bucket is null ? null : ReadBucketId(bucket.RootElement);
+        if (expectedBucketId is not null && bucketId != expectedBucketId)
+        {
+            throw new InvalidOperationException($"Garage bucket '{grant.BucketName}' changed during provisioning.");
+        }
+
+        var bucketPermissions = default(BucketPermissions);
+        var hasOtherGrants = false;
+        if (bucket is not null)
+        {
+            foreach (var keyInfo in bucket.RootElement.GetProperty("keys").EnumerateArray())
+            {
+                var permissions = BucketPermissions.ReadFrom(keyInfo);
+                if (keyInfo.GetProperty("accessKeyId").GetString() == grant.Key.AccessKeyId)
+                {
+                    RejectExcessPermissions(grant, permissions);
+                    bucketPermissions = permissions;
+                }
+                else
+                {
+                    hasOtherGrants |= permissions.HasAny;
+                }
+            }
+        }
+
+        using var key = await GetOptionalJsonAsync(KeyInfoPath(grant.Key.AccessKeyId), cancellationToken);
+        var keyPermissions = default(BucketPermissions);
+        if (key is not null)
+        {
+            keyPermissions = ValidateScopedKey(key.RootElement, grant, bucketId);
+        }
+        else if (bucketPermissions.HasAny)
+        {
+            throw new InvalidOperationException($"Garage lists a grant for bucket '{grant.BucketName}' whose key could not be found.");
+        }
+
+        if (hasOtherGrants && !bucketPermissions.HasAny && !keyPermissions.HasAny && !allowNewKeys)
+        {
+            throw new InvalidOperationException($"Garage bucket '{grant.BucketName}' has existing grants. Set GARAGE_ALLOW_NEW_KEYS_ON_EXISTING_BUCKETS=true to attach another key.");
+        }
+
+        var required = RequiredPermissions(grant);
+        return (bucketId, key is not null, keyPermissions == required && bucketPermissions == required);
+    }
+
+    private static BucketPermissions ValidateScopedKey(JsonElement key, GarageBucketGrant grant, string? bucketId)
+    {
+        if (key.GetProperty("accessKeyId").GetString() != grant.Key.AccessKeyId)
+        {
+            throw new InvalidOperationException("Garage returned a different access key than requested.");
+        }
+
+        ValidateSecret(key, grant.Key.SecretAccessKey);
+        if (key.TryGetProperty("expired", out var expired) && expired.GetBoolean())
+        {
+            throw new InvalidOperationException($"The configured Garage key for bucket '{grant.BucketName}' has expired.");
+        }
+
+        if (key.GetProperty("permissions").GetProperty("createBucket").GetBoolean())
+        {
+            throw new InvalidOperationException($"The configured Garage key for bucket '{grant.BucketName}' can create buckets.");
+        }
+
+        var targetPermissions = default(BucketPermissions);
+        foreach (var bucket in key.GetProperty("buckets").EnumerateArray())
+        {
+            var permissions = BucketPermissions.ReadFrom(bucket);
+            if (ReadBucketId(bucket) == bucketId)
+            {
+                RejectExcessPermissions(grant, permissions);
+                targetPermissions = permissions;
+                continue;
+            }
+
+            if (permissions.HasAny)
+            {
+                throw new InvalidOperationException($"The configured Garage key for bucket '{grant.BucketName}' has permissions on another bucket.");
+            }
+
+            if (bucket.GetProperty("localAliases").EnumerateArray().Any(alias => alias.GetString() == grant.BucketName))
+            {
+                throw new InvalidOperationException($"The configured Garage key has a local alias that directs '{grant.BucketName}' to another bucket.");
+            }
+        }
+
+        return targetPermissions;
+    }
+
+    private static void RejectExcessPermissions(GarageBucketGrant grant, BucketPermissions permissions)
+    {
+        if (permissions.Owner || (permissions.Write && !grant.CanWrite))
+        {
+            throw new InvalidOperationException($"The configured Garage key has permissions exceeding the requested grant for bucket '{grant.BucketName}'.");
+        }
+    }
+
+    private static void ValidateSecret(JsonElement key, string secretAccessKey)
+    {
+        var existingSecret = key.GetProperty("secretAccessKey").GetString();
         if (existingSecret is null || !CryptographicOperations.FixedTimeEquals(
                 Encoding.UTF8.GetBytes(existingSecret), Encoding.UTF8.GetBytes(secretAccessKey)))
         {
@@ -95,48 +295,54 @@ public sealed class GarageAdminClient(HttpClient httpClient)
         }
     }
 
-    public async Task<string> EnsureBucketAsync(string bucketName, CancellationToken cancellationToken)
-    {
-        using var response = await httpClient.GetAsync(
-            $"v2/GetBucketInfo?globalAlias={Uri.EscapeDataString(bucketName)}",
-            cancellationToken);
-        if (response.StatusCode == HttpStatusCode.NotFound)
-        {
-            using var created = await PostJsonAsync("v2/CreateBucket", new { globalAlias = bucketName }, cancellationToken);
-            return created.RootElement.GetProperty("id").GetString()
-                ?? throw new InvalidOperationException("Garage created a bucket without returning its identifier.");
-        }
+    private static string KeyInfoPath(string accessKeyId) =>
+        $"v2/GetKeyInfo?id={Uri.EscapeDataString(accessKeyId)}&showSecretKey=true";
 
-        await EnsureSuccessAsync(response);
-        using var existing = await ReadJsonAsync(response, cancellationToken);
-        return existing.RootElement.GetProperty("id").GetString()
-            ?? throw new InvalidOperationException("Garage returned a bucket without its identifier.");
-    }
+    private static string BucketInfoPath(string bucketName) =>
+        $"v2/GetBucketInfo?globalAlias={Uri.EscapeDataString(bucketName)}";
 
-    public async Task EnsureBucketPermissionsAsync(
-        string bucketId,
-        string accessKeyId,
-        CancellationToken cancellationToken)
-    {
-        using var key = await GetJsonAsync(
-            $"v2/GetKeyInfo?id={Uri.EscapeDataString(accessKeyId)}",
-            cancellationToken);
-        var alreadyAllowed = key.RootElement.GetProperty("buckets").EnumerateArray().Any(bucket =>
-            bucket.GetProperty("id").GetString() == bucketId
-            && bucket.GetProperty("permissions").GetProperty("read").GetBoolean()
-            && bucket.GetProperty("permissions").GetProperty("write").GetBoolean()
-            && bucket.GetProperty("permissions").GetProperty("owner").GetBoolean());
-        if (alreadyAllowed)
-        {
-            return;
-        }
+    private static string ReadBucketId(JsonElement bucket) => bucket.GetProperty("id").GetString() is { Length: > 0 } id
+        ? id : throw new InvalidOperationException("Garage returned a bucket without its identifier.");
 
-        await PostJsonAsync("v2/AllowBucketKey", new
+    private static BucketPermissions RequiredPermissions(GarageBucketGrant grant) => new(true, grant.CanWrite, false);
+
+    private Task<JsonDocument> ImportKeyAsync(string accessKeyId, string secretAccessKey, CancellationToken cancellationToken) =>
+        PostJsonAsync("v2/ImportKey", new { accessKeyId, secretAccessKey, name = "Aspire application storage" }, cancellationToken);
+
+    private Task<JsonDocument> CreateBucketAsync(string bucketName, CancellationToken cancellationToken) =>
+        PostJsonAsync("v2/CreateBucket", new { globalAlias = bucketName }, cancellationToken);
+
+    private Task<JsonDocument> AllowBucketKeyAsync(string bucketId, string accessKeyId, BucketPermissions permissions,
+        CancellationToken cancellationToken) =>
+        PostJsonAsync("v2/AllowBucketKey", new
         {
             bucketId,
             accessKeyId,
-            permissions = new { read = true, write = true, owner = true }
+            permissions = new { permissions.Read, permissions.Write, permissions.Owner }
         }, cancellationToken);
+
+    private readonly record struct BucketPermissions(bool Read, bool Write, bool Owner)
+    {
+        public bool HasAny => Read || Write || Owner;
+
+        public static BucketPermissions ReadFrom(JsonElement entry)
+        {
+            var permissions = entry.GetProperty("permissions");
+            return new(permissions.GetProperty("read").GetBoolean(), permissions.GetProperty("write").GetBoolean(),
+                permissions.GetProperty("owner").GetBoolean());
+        }
+    }
+
+    private async Task<JsonDocument?> GetOptionalJsonAsync(string path, CancellationToken cancellationToken)
+    {
+        using var response = await httpClient.GetAsync(path, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+
+        await EnsureSuccessAsync(response);
+        return await ReadJsonAsync(response, cancellationToken);
     }
 
     private async Task<JsonDocument> GetJsonAsync(string path, CancellationToken cancellationToken)

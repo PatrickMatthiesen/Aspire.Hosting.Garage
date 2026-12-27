@@ -42,6 +42,7 @@ public sealed class GarageBuilderExtensionsTests
     [InlineData("-invalid")]
     [InlineData("invalid-")]
     [InlineData("two..dots")]
+    [InlineData("invalid-s3alias")]
     [InlineData("192.168.1.1")]
     public void AddBucketRejectsInvalidGarageBucketNames(string bucketName)
     {
@@ -81,12 +82,80 @@ public sealed class GarageBuilderExtensionsTests
         var executionConfiguration = await ExecutionConfigurationBuilder.Create(provisioner)
             .WithEnvironmentVariablesConfig()
             .BuildAsync(new(DistributedApplicationOperation.Publish), NullLogger.Instance, CancellationToken.None);
-        var bucketsVariable = Assert.Single(executionConfiguration.EnvironmentVariables, variable => variable.Key == "GARAGE_BUCKETS");
-        Assert.Equal("[\"trip-photos\",\"trip-thumbnails\"]", bucketsVariable.Value);
+        var env = executionConfiguration.EnvironmentVariables.ToDictionary();
+        Assert.Equal("""[{"bucketName":"trip-photos","access":"ReadWrite"},{"bucketName":"trip-thumbnails","access":"ReadWrite"}]""",
+            env["GARAGE_BUCKET_GRANTS"]);
+        Assert.DoesNotContain("GARAGE_ACCESS_KEY_ID", env.Keys);
+        Assert.DoesNotContain("GARAGE_SECRET_ACCESS_KEY", env.Keys);
+        Assert.Equal("{object-store-photos-access-key-id.value}", env["GARAGE_BUCKET_0_ACCESS_KEY_ID"]);
+        Assert.Equal("{object-store-thumbs-secret-access-key.value}", env["GARAGE_BUCKET_1_SECRET_ACCESS_KEY"]);
 
         Assert.Equal("Garage Bucket", photos.Resource.ResourceTypeDisplayName);
         Assert.Equal("private-region", photos.Resource.Parent.Region);
         Assert.Contains("BucketName=trip-thumbnails", thumbnails.Resource.ConnectionStringExpression.ValueExpression);
+    }
+
+    [Fact]
+    public async Task BucketReferencesExposeOnlyTheirOwnCredentialsAndAdminRequiresExplicitOptIn()
+    {
+        var builder = DistributedApplication.CreateBuilder(["--operation", "publish"]);
+        var storage = builder.AddGarage("storage");
+        var photos = storage.AddBucket("photos", "sample-photos");
+        var archive = storage.AddBucket("archive", "sample-archive", GarageBucketAccess.ReadOnly);
+        var admin = storage.AddAdmin("storage-admin");
+        var reader = builder.AddExecutable("reader", "dotnet", ".").WithReference(archive);
+        var tools = builder.AddExecutable("tools", "dotnet", ".").WithReference(admin);
+        using var app = builder.Build();
+
+        Assert.IsNotAssignableFrom<IResourceWithConnectionString>(storage.Resource);
+        Assert.Null(storage.Resource.AccessKeyId);
+        Assert.Equal(GarageBucketAccess.ReadWrite, photos.Resource.Access);
+        Assert.Equal(GarageBucketAccess.ReadOnly, archive.Resource.Access);
+        Assert.NotSame(photos.Resource.AccessKeyId, archive.Resource.AccessKeyId);
+        Assert.NotSame(photos.Resource.SecretAccessKey, archive.Resource.SecretAccessKey);
+        Assert.True(photos.Resource.AccessKeyId.Secret);
+        Assert.True(photos.Resource.SecretAccessKey.Secret);
+        var expression = photos.Resource.ConnectionStringExpression.ValueExpression;
+        Assert.Contains("{storage-photos-access-key-id.value}", expression);
+        Assert.Contains("{storage-photos-secret-access-key.value}", expression);
+        Assert.DoesNotContain("archive", expression);
+        Assert.DoesNotContain("admin", expression, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("AdminToken={storage-admin-token.value}", admin.Resource.ConnectionStringExpression.ValueExpression);
+        var readerEnv = await PublishedEnvironment(reader.Resource);
+        var adminEnv = await PublishedEnvironment(tools.Resource);
+        Assert.Equal("{archive.connectionString}", readerEnv["ConnectionStrings__archive"]);
+        Assert.DoesNotContain(readerEnv, entry => entry.Value.Contains("admin", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("{storage-admin.connectionString}", adminEnv["ConnectionStrings__storage-admin"]);
+
+        static async Task<Dictionary<string, string>> PublishedEnvironment(ExecutableResource resource)
+        {
+            var execution = await ExecutionConfigurationBuilder.Create(resource)
+                .WithEnvironmentVariablesConfig()
+                .BuildAsync(new(DistributedApplicationOperation.Publish), NullLogger.Instance, CancellationToken.None);
+            return execution.EnvironmentVariables.ToDictionary();
+        }
+    }
+
+    [Fact]
+    public async Task LegacyModeRetainsSharedNamesAndRejectsScopedGrants()
+    {
+        var builder = DistributedApplication.CreateBuilder();
+        var storage = builder.AddGarage("storage", new GarageResourceOptions { UseLegacySharedKey = true });
+        var photos = storage.AddBucket("photos", "sample-photos");
+        var docs = storage.AddBucket("docs", "sample-docs");
+        Assert.Same(photos.Resource.AccessKeyId, docs.Resource.AccessKeyId);
+        Assert.Same(photos.Resource.SecretAccessKey, docs.Resource.SecretAccessKey);
+        Assert.Throws<ArgumentException>(() => storage.AddBucket("archive", "sample-archive", GarageBucketAccess.ReadOnly));
+
+        using var app = builder.Build();
+        var execution = await ExecutionConfigurationBuilder.Create(storage.Resource.Provisioner.Resource)
+            .WithEnvironmentVariablesConfig()
+            .BuildAsync(new(DistributedApplicationOperation.Publish), NullLogger.Instance, CancellationToken.None);
+        var env = execution.EnvironmentVariables.ToDictionary();
+        Assert.Equal("{storage-access-key-id.value}", env["GARAGE_ACCESS_KEY_ID"]);
+        Assert.Equal("{storage-secret-access-key.value}", env["GARAGE_SECRET_ACCESS_KEY"]);
+        Assert.Equal("""["sample-photos","sample-docs"]""", env["GARAGE_BUCKETS"]);
+        Assert.DoesNotContain("GARAGE_BUCKET_GRANTS", env.Keys);
     }
 
     [Theory]

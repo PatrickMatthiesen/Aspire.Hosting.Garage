@@ -4,7 +4,6 @@
     <AssemblyName>Subjective.Aspire.Hosting.Garage</AssemblyName>
     <RootNamespace>Garage.Hosting</RootNamespace>
     <PackageId>Subjective.Aspire.Hosting.Garage</PackageId>
-    <Version>0.1.0-preview.7</Version>
     <IsPackable>true</IsPackable>
     <Description>Garage S3 object storage integration for Aspire.</Description>
     <Authors>Patrick Matthiesen</Authors>
@@ -14,6 +13,7 @@
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Shared/GarageBucketName.cs" />
     <PackageReference Include="Aspire.Hosting" />
     <!-- Aspire 17.0.2 brings in YamlDotNet 18.1.0, which is affected by GHSA-r5w3-c3gf-w53h. -->
     <PackageReference Include="YamlDotNet" />
