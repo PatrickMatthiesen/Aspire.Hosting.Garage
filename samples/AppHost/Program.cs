@@ -2,7 +2,7 @@ using Aspire.Hosting;
 using Microsoft.Extensions.Configuration;
 
 var builder = DistributedApplication.CreateBuilder(args);
-builder.AddDockerComposeEnvironment("compose").WithDashboard(false);
+builder.AddDockerComposeEnvironment("compose").WithDashboard(false).ExcludeFromManifest();
 var probe = builder.AddDotnetProject("probe", "../Probe/Probe.csproj");
 if (builder.Configuration.GetValue<bool>("UseExistingStorage"))
 {

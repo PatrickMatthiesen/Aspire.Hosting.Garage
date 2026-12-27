@@ -49,7 +49,7 @@ Both modes provide `ConnectionStrings:photos` with the same fields in the same o
 ServiceUrl=https://s3.example.org:9443;AccessKeyId=example;SecretAccessKey=example;Region=garage;ForcePathStyle=true;BucketName=place-photos
 ```
 
-`WithReference` supplies configuration only. Existing resources have no startup or health check. Omit `WaitFor` and let the consumer handle retries or check S3 access if availability matters at startup.
+`WithReference` supplies configuration only. Aspire skips `WaitFor` on existing servers and buckets because they have no startup or health check. Let the consumer handle retries or check S3 access if availability matters at startup.
 
 ### Switch the sample to existing storage
 

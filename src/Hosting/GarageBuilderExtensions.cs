@@ -20,8 +20,10 @@ public static class GarageBuilderExtensions
         ArgumentNullException.ThrowIfNull(region);
         ArgumentNullException.ThrowIfNull(accessKeyId);
         ArgumentNullException.ThrowIfNull(secretAccessKey);
+        // Only the bucket connection strings and their parameters have manifest values.
         return builder.AddResource(new ExistingGarageResource(name, serviceUrl.Resource, region.Resource,
-            accessKeyId.Resource, secretAccessKey.Resource));
+            accessKeyId.Resource, secretAccessKey.Resource))
+            .ExcludeFromManifest();
     }
 
     /// <summary>References a bucket that already exists. No readiness check is registered.</summary>

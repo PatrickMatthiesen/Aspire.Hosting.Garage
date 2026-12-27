@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Microsoft.Extensions.DependencyInjection;
@@ -8,6 +9,56 @@ namespace Garage.Hosting.Tests;
 
 public sealed class ExistingGarageTests
 {
+    [Fact]
+    public async Task ManifestPublishesBucketAndParametersWithoutAServer()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.json");
+        try
+        {
+            var builder = DistributedApplication.CreateBuilder(
+                ["--operation", "publish", "--publisher", "manifest", "--output-path", path]);
+            var storage = builder.AddExistingGarage("storage", builder.AddParameter("url"), builder.AddParameter("region"),
+                builder.AddParameter("key", secret: true), builder.AddParameter("secret", secret: true));
+            var photos = storage.AddBucket("photos", "trip-photos");
+            builder.AddExecutable("consumer", "dotnet", ".").WithReference(photos);
+
+            using var app = builder.Build();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await app.RunAsync(timeout.Token);
+
+            using var manifest = JsonDocument.Parse(await File.ReadAllTextAsync(path));
+            var resources = manifest.RootElement.GetProperty("resources");
+            Assert.False(resources.TryGetProperty("storage", out _));
+            Assert.DoesNotContain(resources.EnumerateObject(), entry => entry.Value.TryGetProperty("error", out _));
+            Assert.Equal(photos.Resource.ConnectionStringExpression.ValueExpression,
+                resources.GetProperty("photos").GetProperty("connectionString").GetString());
+            var input = resources.GetProperty("secret").GetProperty("inputs").GetProperty("value");
+            Assert.True(input.GetProperty("secret").GetBoolean());
+            Assert.Equal("{photos.connectionString}",
+                resources.GetProperty("consumer").GetProperty("env").GetProperty("ConnectionStrings__photos").GetString());
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task ExistingResourcesDoNotBlockConsumerStartup()
+    {
+        var builder = DistributedApplication.CreateBuilder();
+        var storage = builder.AddExistingGarage("storage", builder.AddParameter("url"), builder.AddParameter("region"),
+            builder.AddParameter("key", secret: true), builder.AddParameter("secret", secret: true));
+        var photos = storage.AddBucket("photos", "trip-photos");
+        var connection = builder.AddConnectionString("alias", ReferenceExpression.Create($"{photos}"));
+        var consumer = builder.AddExecutable("consumer", "dotnet", ".").WaitFor(storage).WaitFor(photos);
+
+        using var app = builder.Build();
+        Assert.Empty(connection.Resource.Annotations.OfType<WaitAnnotation>());
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        await app.ResourceNotifications.WaitForDependenciesAsync(consumer.Resource, timeout.Token);
+    }
+
     [Fact]
     public async Task WithReferenceSuppliesOnlyBucketSettingsWithoutProvisioning()
     {

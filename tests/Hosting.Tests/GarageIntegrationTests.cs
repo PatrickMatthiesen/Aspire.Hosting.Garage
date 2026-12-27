@@ -14,13 +14,17 @@ public sealed class GarageIntegrationTests
     public async Task ExistingStorageSampleOnlyListsTheConfiguredBuckets()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
-        var requests = new ConcurrentQueue<string>();
+        var requests = new ConcurrentQueue<(string Method, string? Path, string ListType, string MaxKeys, bool Signed)>();
         await using var s3 = WebApplication.CreateSlimBuilder().Build();
         s3.Urls.Add("http://127.0.0.1:0");
         s3.Run(async context =>
         {
             var request = context.Request;
-            requests.Enqueue($"{request.Method} {request.Path.Value?.TrimEnd('/')} list-type={request.Query["list-type"]}");
+            var authorization = request.Headers.Authorization.ToString();
+            var signed = authorization.StartsWith("AWS4-HMAC-SHA256 Credential=test-id/", StringComparison.Ordinal)
+                && authorization.Contains("/garage/s3/aws4_request", StringComparison.Ordinal);
+            requests.Enqueue((request.Method, request.Path.Value?.TrimEnd('/'), request.Query["list-type"].ToString(),
+                request.Query["max-keys"].ToString(), signed));
             context.Response.ContentType = "application/xml";
             await context.Response.WriteAsync("""
                 <ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
@@ -42,7 +46,8 @@ public sealed class GarageIntegrationTests
             update => update.Snapshot.ExitCode is not null || update.Snapshot.State?.Text == KnownResourceStates.FailedToStart,
             timeout.Token);
         Assert.Equal(0, probe.Snapshot.ExitCode);
-        Assert.Equal(["GET /trip-photos list-type=2", "GET /private-documents list-type=2"], requests.ToArray());
+        Assert.Equal([("GET", "/trip-photos", "2", "1", true), ("GET", "/private-documents", "2", "1", true)],
+            requests.ToArray());
     }
 
     [GarageIntegrationFact]

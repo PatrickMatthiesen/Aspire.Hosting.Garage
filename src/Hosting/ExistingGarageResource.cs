@@ -1,7 +1,7 @@
 namespace Aspire.Hosting.ApplicationModel;
 
 /// <summary>An independently managed Garage server. Only its S3 settings are needed.</summary>
-public sealed class ExistingGarageResource : Resource
+public sealed class ExistingGarageResource : Resource, IResourceWithoutLifetime
 {
     public ExistingGarageResource(string name, ParameterResource serviceUrl, ParameterResource region,
         ParameterResource accessKeyId, ParameterResource secretAccessKey) : base(name)

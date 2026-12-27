@@ -1,7 +1,8 @@
 namespace Aspire.Hosting.ApplicationModel;
 
 /// <summary>A reference to an existing bucket. Aspire does not check or change its permissions.</summary>
-public sealed class ExistingGarageBucketResource : Resource, IResourceWithParent<ExistingGarageResource>, IResourceWithConnectionString
+public sealed class ExistingGarageBucketResource : Resource, IResourceWithParent<ExistingGarageResource>,
+    IResourceWithConnectionString, IResourceWithoutLifetime
 {
     public ExistingGarageBucketResource(string name, string bucketName, ExistingGarageResource parent) : base(name)
     {
