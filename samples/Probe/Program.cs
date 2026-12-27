@@ -1,26 +1,22 @@
-using System.Data.Common;
 using System.Security.Cryptography;
 using Amazon.S3;
 using Amazon.S3.Model;
+using Garage.Client;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
+var builder = Host.CreateApplicationBuilder();
+builder.AddGarageBucket("photos");
+builder.AddGarageBucket("documents");
+using var host = builder.Build();
 await CheckBucketAsync("photos");
 await CheckBucketAsync("documents");
 
 async Task CheckBucketAsync(string name)
 {
-    var connectionString = Environment.GetEnvironmentVariable($"ConnectionStrings__{name}")
-        ?? throw new InvalidOperationException($"Missing Garage connection string for {name}.");
-    var values = new DbConnectionStringBuilder { ConnectionString = connectionString };
-    string Get(string key) => (string)values[key];
-
-    using var client = new AmazonS3Client(Get("AccessKeyId"), Get("SecretAccessKey"), new AmazonS3Config
-    {
-        ServiceURL = Get("ServiceUrl"),
-        AuthenticationRegion = Get("Region"),
-        ForcePathStyle = bool.Parse(Get("ForcePathStyle"))
-    });
-
-    var bucket = Get("BucketName");
+    var storage = host.Services.GetRequiredKeyedService<GarageBucket>(name);
+    var client = storage.Client;
+    var bucket = storage.BucketName;
     if (!args.Contains("--round-trip"))
     {
         await client.ListObjectsV2Async(new ListObjectsV2Request { BucketName = bucket, MaxKeys = 1 });

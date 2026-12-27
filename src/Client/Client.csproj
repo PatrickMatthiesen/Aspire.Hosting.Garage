@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+    <AssemblyName>Subjective.Aspire.Garage</AssemblyName>
+    <RootNamespace>Garage.Client</RootNamespace>
+    <PackageId>Subjective.Aspire.Garage</PackageId>
+    <IsPackable>true</IsPackable>
+    <Description>Garage S3 bucket client integration for .NET Aspire.</Description>
+    <Authors>Patrick Matthiesen</Authors>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageTags>aspire;integration;garage;s3</PackageTags>
+    <RepositoryUrl>https://github.com/PatrickMatthiesen/Aspire.Hosting.Garage</RepositoryUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Shared/GarageBucketName.cs" />
+    <PackageReference Include="AWSSDK.S3" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks" />
+    <None Include="../../README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+</Project>

@@ -15,3 +15,4 @@ jobs:
         env:
           GARAGE_INTEGRATION_TESTS: "true"
       - run: dotnet pack src/Hosting --configuration Release --no-build --output artifacts/packages
+      - run: dotnet pack src/Client --configuration Release --no-build --output artifacts/packages

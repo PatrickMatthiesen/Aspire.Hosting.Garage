@@ -3,5 +3,8 @@
     <TargetFramework>net11.0</TargetFramework>
     <OutputType>Exe</OutputType>
   </PropertyGroup>
-  <ItemGroup><PackageReference Include="AWSSDK.S3" /></ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Client/Client.csproj" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+  </ItemGroup>
 </Project>
