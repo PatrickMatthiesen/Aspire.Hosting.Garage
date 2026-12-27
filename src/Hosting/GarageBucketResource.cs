@@ -17,8 +17,14 @@ public sealed partial class GarageBucketResource : Resource, IResourceWithParent
     public string BucketName { get; }
     public GarageResource Parent { get; }
 
-    public ReferenceExpression ConnectionStringExpression => ReferenceExpression.Create(
-        $"ServiceUrl={Parent.S3Endpoint};AccessKeyId={Parent.AccessKeyId};SecretAccessKey={Parent.SecretAccessKey};Region={Parent.Region};ForcePathStyle=true;BucketName={BucketName}");
+    public ReferenceExpression ConnectionStringExpression => CreateConnectionString(
+        ReferenceExpression.Create($"{Parent.S3Endpoint}"), Parent.AccessKeyId, Parent.SecretAccessKey,
+        ReferenceExpression.Create($"{Parent.Region}"), BucketName);
+
+    internal static ReferenceExpression CreateConnectionString(ReferenceExpression serviceUrl,
+        ParameterResource accessKeyId, ParameterResource secretAccessKey, ReferenceExpression region, string bucketName)
+        => ReferenceExpression.Create(
+            $"ServiceUrl={serviceUrl};AccessKeyId={accessKeyId};SecretAccessKey={secretAccessKey};Region={region};ForcePathStyle=true;BucketName={bucketName}");
 
     internal static void ValidateBucketName(string bucketName)
     {

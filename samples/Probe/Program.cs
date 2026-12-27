@@ -6,7 +6,7 @@ using Amazon.S3.Model;
 await CheckBucketAsync("photos");
 await CheckBucketAsync("documents");
 
-static async Task CheckBucketAsync(string name)
+async Task CheckBucketAsync(string name)
 {
     var connectionString = Environment.GetEnvironmentVariable($"ConnectionStrings__{name}")
         ?? throw new InvalidOperationException($"Missing Garage connection string for {name}.");
@@ -21,6 +21,13 @@ static async Task CheckBucketAsync(string name)
     });
 
     var bucket = Get("BucketName");
+    if (!args.Contains("--round-trip"))
+    {
+        await client.ListObjectsV2Async(new ListObjectsV2Request { BucketName = bucket, MaxKeys = 1 });
+        Console.WriteLine($"GARAGE_PROBE_OK: authenticated S3 LIST succeeded in {bucket}");
+        return;
+    }
+
     var bytes = RandomNumberGenerator.GetBytes(1_217_141);
     var key = "integration-probe/" + Guid.NewGuid().ToString("N");
     using var input = new MemoryStream(bytes);

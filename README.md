@@ -1,10 +1,10 @@
 # Garage for Aspire
 
-Run [Garage](https://garagehq.deuxfleurs.fr/) S3 object storage in an Aspire application. The integration starts Garage, provisions buckets, and provides connection strings to your services.
+Use [Garage](https://garagehq.deuxfleurs.fr/) S3 object storage in an Aspire application. Start a local server with provisioned buckets or reference buckets on an existing server.
 
-The hosting package supports .NET 10 and 11. It requires Aspire 17.0.2 or later and a container runtime. The default Garage image is pinned to v2.6.0.
+The hosting package supports .NET 10 and 11 with Aspire 17.0.2 or later. Only locally hosted Garage requires a container runtime. The default Garage image is pinned to v2.6.0.
 
-## Usage
+## Local Garage
 
 Reference `Subjective.Aspire.Hosting.Garage` in your AppHost. The example also uses `Aspire.Hosting.Dotnet` to register the API project.
 
@@ -23,7 +23,56 @@ The API receives `ConnectionStrings:photos` with the S3 endpoint, credentials, r
 
 `WaitFor(garage)` waits for Garage health and successful provisioning of the declared buckets and credentials. You can also use `WaitFor(photos)` to wait on a bucket. The provisioner can assign the initial layout while Garage reports HTTP 503. It waits for HTTP 200 before setting up keys and buckets. Compose consumers wait for the provisioner to exit successfully.
 
-## Configuration
+## Existing Garage
+
+Use `AddExistingGarage` with an S3 endpoint and application credentials. The server, buckets, key and permissions must already exist. The integration starts no containers, requires no admin token and makes no requests to Garage. It leaves the cluster layout, keys, buckets and permissions unchanged.
+
+```csharp
+using Aspire.Hosting;
+
+var garage = builder.AddExistingGarage("storage",
+    builder.AddParameter("existing-storage-url"),
+    builder.AddParameter("existing-storage-region"),
+    builder.AddParameter("existing-storage-access-key-id", secret: true),
+    builder.AddParameter("existing-storage-secret-access-key", secret: true));
+var photos = garage.AddBucket("photos", "place-photos");
+
+builder.AddDotnetProject("api", "../Api/Api.csproj")
+    .WithReference(photos);
+```
+
+Set `Parameters:existing-storage-url` to the full S3 service URL reachable by the consumer, such as `https://s3.example.org:9443`. Set `Parameters:existing-storage-region` to the server's S3 signing region. Supply the two credential parameters through a secret store such as AppHost user secrets. The secret access key requires `secret: true`. All buckets on this reference use the same credentials.
+
+Both modes provide `ConnectionStrings:photos` with the same fields in the same order. For example, with placeholder credentials and region `garage` the value is
+
+```text
+ServiceUrl=https://s3.example.org:9443;AccessKeyId=example;SecretAccessKey=example;Region=garage;ForcePathStyle=true;BucketName=place-photos
+```
+
+`WithReference` supplies configuration only. Existing resources have no startup or health check. Omit `WaitFor` and let the consumer handle retries or check S3 access if availability matters at startup.
+
+### Switch the sample to existing storage
+
+Set the four parameters above in the sample AppHost configuration. For example, use the following keys in the user secrets for `samples/AppHost`, replacing the placeholders with credentials that can list both buckets.
+
+```json
+{
+  "Parameters:existing-storage-url": "https://s3.example.org:9443",
+  "Parameters:existing-storage-region": "garage",
+  "Parameters:existing-storage-access-key-id": "<access key ID>",
+  "Parameters:existing-storage-secret-access-key": "<secret access key>"
+}
+```
+
+Run the sample from the repository root with your existing bucket names.
+
+```sh
+dotnet run --project samples/AppHost -- --UseExistingStorage=true --PhotosBucket=place-photos --DocumentsBucket=place-documents
+```
+
+The probe makes a read-only `ListObjectsV2` request for at most one key per bucket. The default names are `sample-photos` and `sample-documents`. Omit `UseExistingStorage` to return to the local upload, download and delete check. Keep the `existing-storage-` prefix so local provisioning uses its own credentials.
+
+## Local configuration
 
 Pass `GarageResourceOptions` from the `Garage.Hosting` namespace to `AddGarage` to configure the region, capacity, custom TOML (`ConfigPath` or `ConfigContents`), and provisioner image. Standard Aspire methods configure endpoints, images, and volumes.
 

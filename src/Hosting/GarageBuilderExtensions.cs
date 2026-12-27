@@ -8,6 +8,30 @@ using Microsoft.Extensions.Diagnostics.HealthChecks;
 namespace Aspire.Hosting;
 public static class GarageBuilderExtensions
 {
+    /// <summary>References an existing Garage S3 service without starting containers or provisioning storage.</summary>
+    public static IResourceBuilder<ExistingGarageResource> AddExistingGarage(
+        this IDistributedApplicationBuilder builder, string name,
+        IResourceBuilder<ParameterResource> serviceUrl, IResourceBuilder<ParameterResource> region,
+        IResourceBuilder<ParameterResource> accessKeyId, IResourceBuilder<ParameterResource> secretAccessKey)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(serviceUrl);
+        ArgumentNullException.ThrowIfNull(region);
+        ArgumentNullException.ThrowIfNull(accessKeyId);
+        ArgumentNullException.ThrowIfNull(secretAccessKey);
+        return builder.AddResource(new ExistingGarageResource(name, serviceUrl.Resource, region.Resource,
+            accessKeyId.Resource, secretAccessKey.Resource));
+    }
+
+    /// <summary>References a bucket that already exists. No readiness check is registered.</summary>
+    public static IResourceBuilder<ExistingGarageBucketResource> AddBucket(
+        this IResourceBuilder<ExistingGarageResource> garage, string name, string bucketName)
+    {
+        ArgumentNullException.ThrowIfNull(garage);
+        return garage.ApplicationBuilder.AddResource(new ExistingGarageBucketResource(name, bucketName, garage.Resource));
+    }
+
     public static IResourceBuilder<GarageResource> AddGarage(
         this IDistributedApplicationBuilder builder, string name,
         GarageResourceOptions? options = null,
