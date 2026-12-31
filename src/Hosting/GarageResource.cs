@@ -4,10 +4,10 @@ public sealed class GarageResource(
     string name,
     ParameterResource rpcSecret,
     ParameterResource adminToken,
-    ParameterResource accessKeyId,
-    ParameterResource secretAccessKey,
+    ParameterResource? accessKeyId,
+    ParameterResource? secretAccessKey,
     string region)
-    : ContainerResource(name), IResourceWithConnectionString
+    : ContainerResource(name)
 {
     public const string S3EndpointName = "s3";
     public const string AdminEndpointName = "admin";
@@ -27,9 +27,7 @@ public sealed class GarageResource(
     public EndpointReference RpcEndpoint => new(this, RpcEndpointName);
     public ParameterResource RpcSecret { get; } = rpcSecret;
     public ParameterResource AdminToken { get; } = adminToken;
-    public ParameterResource AccessKeyId { get; } = accessKeyId;
-    public ParameterResource SecretAccessKey { get; } = secretAccessKey;
-
-    public ReferenceExpression ConnectionStringExpression =>
-        ReferenceExpression.Create($"AdminUrl={AdminEndpoint};AdminToken={AdminToken}");
+    /// <summary>Shared credentials are only present in legacy mode.</summary>
+    public ParameterResource? AccessKeyId { get; } = accessKeyId;
+    public ParameterResource? SecretAccessKey { get; } = secretAccessKey;
 }

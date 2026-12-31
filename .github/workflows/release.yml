@@ -48,7 +48,9 @@ jobs:
           push: true
           tags: ghcr.io/patrickmatthiesen/garage-provisioner:${{ env.RELEASE_VERSION }}
           labels: org.opencontainers.image.source=https://github.com/PatrickMatthiesen/Aspire.Hosting.Garage
-      - run: dotnet pack src/Hosting -c Release -o artifacts/packages
+      - run: |
+          dotnet pack src/Hosting -c Release -o artifacts/packages
+          dotnet pack src/Client -c Release -o artifacts/packages
         if: steps.existing.outputs.found != 'true'
       - name: Authenticate to NuGet.org
         uses: NuGet/login@v1.2.0
@@ -58,11 +60,11 @@ jobs:
       - name: Publish to NuGet.org
         env:
           NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
-        run: dotnet nuget push artifacts/packages/*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
+        run: dotnet nuget push 'artifacts/packages/*.nupkg' --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
       - name: Publish package artifact
         if: steps.existing.outputs.found != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           sha256sum artifacts/packages/*.nupkg > artifacts/packages/SHA256SUMS
-          gh release create "v$RELEASE_VERSION" artifacts/packages/*.nupkg artifacts/packages/SHA256SUMS --target "$GITHUB_SHA" --prerelease --title "Garage integration $RELEASE_VERSION" --notes "Garage object storage integration for Aspire. Includes the hosting package and matching provisioner image."
+          gh release create "v$RELEASE_VERSION" artifacts/packages/*.nupkg artifacts/packages/SHA256SUMS --target "$GITHUB_SHA" --prerelease --title "Garage integration $RELEASE_VERSION" --notes "Garage object storage integration for Aspire. Includes the hosting and client packages and matching provisioner image."

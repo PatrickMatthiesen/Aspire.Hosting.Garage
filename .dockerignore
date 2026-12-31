@@ -1,3 +1,4 @@
 **
+!src/Shared/GarageBucketName.cs
 !src/Provisioner/*.cs
 !src/Provisioner/GarageProvisioner.csproj
