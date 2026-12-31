@@ -83,6 +83,7 @@ public sealed class GarageBuilderExtensionsTests
             .WithEnvironmentVariablesConfig()
             .BuildAsync(new(DistributedApplicationOperation.Publish), NullLogger.Instance, CancellationToken.None);
         var env = executionConfiguration.EnvironmentVariables.ToDictionary();
+        Assert.Equal("true", env["GARAGE_CREDENTIALS_ESCAPED"]);
         Assert.Equal("""[{"bucketName":"trip-photos","access":"ReadWrite"},{"bucketName":"trip-thumbnails","access":"ReadWrite"}]""",
             env["GARAGE_BUCKET_GRANTS"]);
         Assert.DoesNotContain("GARAGE_ACCESS_KEY_ID", env.Keys);

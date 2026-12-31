@@ -98,6 +98,12 @@ public static class GarageBuilderExtensions
             .WithEnvironment("GARAGE_ADMIN_TOKEN", adminToken)
             .WithEnvironment("GARAGE_CAPACITY_BYTES", options.CapacityBytes.ToString(CultureInfo.InvariantCulture))
             .WithEnvironment("GARAGE_PROVISION_LAYOUT", options.ProvisionSingleNodeLayout ? "true" : "false")
+            .WithEnvironment(context =>
+            {
+                // Publishers substitute the same input into the quoted S3 field and the provisioner.
+                if (context.ExecutionContext.IsPublishMode)
+                    context.EnvironmentVariables["GARAGE_CREDENTIALS_ESCAPED"] = "true";
+            })
             .WaitForStart(garage);
 
         if (options.UseLegacySharedKey)

@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -20,6 +21,33 @@ public sealed class GarageGrantTests
     private static readonly Permissions ReadOnly = new(true, false, false);
     private static readonly Permissions ReadWrite = new(true, true, false);
     private static readonly Permissions LegacyOwner = new(true, true, true);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PublishedCredentialsMatchTheConsumerBeforeGrantingAccess(bool legacy)
+    {
+        using var garage = new GarageHandler();
+        var environment = legacy ? BaseEnvironment() : ScopedEnvironment();
+        if (legacy)
+        {
+            environment["GARAGE_BUCKETS"] = """["sample-photos"]""";
+            environment["GARAGE_ACCESS_KEY_ID"] = SharedKey;
+        }
+        var variable = legacy ? "GARAGE_SECRET_ACCESS_KEY" : "GARAGE_BUCKET_0_SECRET_ACCESS_KEY";
+        environment["GARAGE_CREDENTIALS_ESCAPED"] = "true";
+        const string secret = "sample;\"quoted\"-secret";
+        environment[variable] = secret;
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => ProvisionAsync(garage, environment));
+        Assert.DoesNotContain(secret, error.ToString());
+        Assert.Empty(garage.Mutations);
+
+        var escaped = secret.Replace("\"", "\"\"");
+        environment[variable] = escaped;
+        var consumer = new DbConnectionStringBuilder { ConnectionString = $"SecretAccessKey=\"{escaped}\"" };
+        await ProvisionAsync(garage, environment);
+        Assert.Equal(consumer["SecretAccessKey"], Assert.Single(garage.Keys).Value.Secret);
+    }
 
     [Fact]
     public async Task ScopedKeysHaveExactPermissionsAndAreReusedOnRestart()

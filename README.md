@@ -93,7 +93,9 @@ Both modes provide `ConnectionStrings:photos` with the same fields in the same o
 ServiceUrl="https://s3.example.org:9443";AccessKeyId="example";SecretAccessKey="example";Region="garage";ForcePathStyle=true;BucketName=place-photos
 ```
 
-Parse the string with `DbConnectionStringBuilder` so parameter values can contain semicolons. Aspire runs escape embedded double quotes automatically. Published templates substitute values after the AppHost exits. For existing storage, double any embedded double quotes in the raw deployment inputs or supply a complete connection string via `AddConnectionString`.
+Parse the string with `DbConnectionStringBuilder` so parameter values can contain semicolons. During `aspire run`, supply raw values. The AppHost escapes embedded double quotes automatically.
+
+Published templates substitute values after the AppHost exits. For both existing and local storage, double each embedded double quote in S3 parameter values. For example, supply `ab""cd` for `ab"cd`. The matching local provisioner decodes these inputs before creating keys and rejects unpaired quotes. Generated credentials need no changes. For existing storage you can also supply a complete connection string via `AddConnectionString`.
 
 `WithReference` supplies configuration only. Aspire skips `WaitFor` on existing servers and buckets because they have no startup or health check. Let the consumer handle retries or check S3 access if availability matters at startup. If you already have the complete connection string in AppHost configuration, `builder.AddConnectionString("photos")` with `WithReference` also works.
 

@@ -14,6 +14,7 @@ public sealed class GarageProvisioningOptions
     private const string BucketGrantsVariable = "GARAGE_BUCKET_GRANTS";
     private const string ScopedCredentialPrefix = "GARAGE_BUCKET_";
     private const string AllowNewKeysVariable = "GARAGE_ALLOW_NEW_KEYS_ON_EXISTING_BUCKETS";
+    private const string EscapedCredentialsVariable = "GARAGE_CREDENTIALS_ESCAPED";
 
     private static readonly JsonSerializerOptions GrantJsonOptions = new()
     {
@@ -46,6 +47,18 @@ public sealed class GarageProvisioningOptions
         string Required(string name) => environment[name] is string value && !string.IsNullOrWhiteSpace(value)
             ? value : throw new InvalidOperationException($"{name} is required.");
 
+        var escaped = environment.Contains(EscapedCredentialsVariable)
+            && ParseFlag(Required(EscapedCredentialsVariable), EscapedCredentialsVariable);
+        string Credential(string name)
+        {
+            var value = Required(name);
+            if (!escaped || !value.Contains('"'))
+                return value;
+            if (value.Replace("\"\"", "").Contains('"'))
+                throw new InvalidOperationException($"Double each embedded double quote in the published {name} input.");
+            return value.Replace("\"\"", "\"");
+        }
+
         if (!long.TryParse(Required("GARAGE_CAPACITY_BYTES"), NumberStyles.Integer, CultureInfo.InvariantCulture,
                 out var capacity) || capacity <= 0)
         {
@@ -77,7 +90,7 @@ public sealed class GarageProvisioningOptions
 
         if (hasSharedConfiguration)
         {
-            options.SharedKey = new GarageCredentials(Required(SharedKeyIdVariable), Required(SharedSecretVariable));
+            options.SharedKey = new GarageCredentials(Credential(SharedKeyIdVariable), Credential(SharedSecretVariable));
             options.SharedBuckets = ParseArray<string>(Required(SharedBucketsVariable), SharedBucketsVariable);
             if (options.SharedBuckets.Any(string.IsNullOrWhiteSpace))
             {
@@ -116,8 +129,8 @@ public sealed class GarageProvisioningOptions
             var prefix = ScopedCredentialPrefix + index.ToString(CultureInfo.InvariantCulture);
             var keyIdVariable = prefix + "_ACCESS_KEY_ID";
             var secretVariable = prefix + "_SECRET_ACCESS_KEY";
-            var keyId = Required(keyIdVariable);
-            var secret = Required(secretVariable);
+            var keyId = Credential(keyIdVariable);
+            var secret = Credential(secretVariable);
             if (keyId.Length < 8 || keyId.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_' or '.')))
             {
                 throw new InvalidOperationException($"{keyIdVariable} is not a valid Garage key identifier.");
