@@ -31,7 +31,22 @@ public sealed class GarageBucketResource : Resource, IResourceWithParent<GarageR
     internal static ReferenceExpression CreateConnectionString(ReferenceExpression serviceUrl,
         ParameterResource accessKeyId, ParameterResource secretAccessKey, ReferenceExpression region, string bucketName)
         => ReferenceExpression.Create(
-            $"ServiceUrl={serviceUrl};AccessKeyId={accessKeyId};SecretAccessKey={secretAccessKey};Region={region};ForcePathStyle=true;BucketName={bucketName}");
+            $"ServiceUrl={serviceUrl};AccessKeyId={Quoted(accessKeyId)};SecretAccessKey={Quoted(secretAccessKey)};Region={region};ForcePathStyle=true;BucketName={bucketName}");
+
+    internal static ReferenceExpression Quoted(ParameterResource parameter)
+        => ReferenceExpression.Create($"\"{new QuotedParameter(parameter)}\"");
+
+    // Keep the original placeholder and secret classification for Aspire publishers.
+    // During a run, escape embedded quotes only after Aspire has resolved the parameter.
+    private sealed class QuotedParameter(ParameterResource source)
+        : ParameterResource(source.Name, _ => throw new InvalidOperationException(), source.Secret), IValueProvider
+    {
+        async ValueTask<string?> IValueProvider.GetValueAsync(CancellationToken cancellationToken)
+            => (await source.GetValueAsync(cancellationToken))?.Replace("\"", "\"\"");
+
+        ValueTask<string?> IValueProvider.GetValueAsync(ValueProviderContext context, CancellationToken cancellationToken)
+            => ((IValueProvider)this).GetValueAsync(cancellationToken);
+    }
 
     internal static void ValidateBucketName(string bucketName)
     {

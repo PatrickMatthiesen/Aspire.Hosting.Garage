@@ -2,6 +2,7 @@ using System.Data.Common;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using Amazon.Runtime;
 using Amazon.S3;
 using Amazon.S3.Model;
 using Aspire.Hosting.ApplicationModel;
@@ -40,6 +41,7 @@ public sealed partial class GarageIntegrationTests
         var archiveConnection = await GetBucketConnectionAsync("archive", archiveBucket);
         using var host = clientBuilder.Build();
         var photos = host.Services.GetRequiredKeyedService<GarageBucket>("photos").Client;
+        Assert.Equal(RequestChecksumCalculation.WHEN_REQUIRED, photos.Config.RequestChecksumCalculation);
         var documents = host.Services.GetRequiredKeyedService<GarageBucket>("documents").Client;
         var archive = host.Services.GetRequiredKeyedService<GarageBucket>("archive").Client;
         var health = await host.Services.GetRequiredService<HealthCheckService>().CheckHealthAsync(cancellationToken);
@@ -86,7 +88,8 @@ public sealed partial class GarageIntegrationTests
             Assert.Equal(bucketName, (string)connection["BucketName"]);
             Assert.Equal(s3Endpoint, new Uri((string)connection["ServiceUrl"]));
             clientBuilder.Configuration[$"ConnectionStrings:{name}"] = connectionString;
-            clientBuilder.AddGarageBucket(name, addHealthCheck: true);
+            clientBuilder.AddGarageBucket(name, addHealthCheck: true, configureClient: config =>
+                config.RequestChecksumCalculation = RequestChecksumCalculation.WHEN_REQUIRED);
             return connection;
         }
 
@@ -99,8 +102,7 @@ public sealed partial class GarageIntegrationTests
                 BucketName = bucketName,
                 Key = objectKey,
                 ContentBody = "Garage permission test",
-                UseChunkEncoding = false,
-                ChecksumAlgorithm = ChecksumAlgorithm.SHA256
+                UseChunkEncoding = false
             }, cancellationToken);
 
         static async Task AssertDeniedAsync(Func<Task> request)

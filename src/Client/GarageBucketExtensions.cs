@@ -16,9 +16,10 @@ public static partial class GarageBucketExtensions
     /// <param name="builder">The application builder.</param>
     /// <param name="name">The connection string name and service key.</param>
     /// <param name="addHealthCheck">Whether to register a read-only bucket check named <c>garage-{name}</c>.</param>
+    /// <param name="configureClient">Optional SDK settings applied after the connection string defaults.</param>
     /// <returns>The application builder.</returns>
     public static IHostApplicationBuilder AddGarageBucket(this IHostApplicationBuilder builder, string name,
-        bool addHealthCheck = false)
+        bool addHealthCheck = false, Action<AmazonS3Config>? configureClient = null)
     {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -70,13 +71,17 @@ public static partial class GarageBucketExtensions
             throw new InvalidOperationException($"Garage connection string '{name}' requires a valid BucketName.");
         }
 
-        builder.Services.AddKeyedSingleton<GarageBucket>(name, (_, _) => new GarageBucket(
-            new AmazonS3Client(accessKeyId, secretAccessKey, new AmazonS3Config
+        builder.Services.AddKeyedSingleton<GarageBucket>(name, (_, _) =>
+        {
+            var config = new AmazonS3Config
             {
                 ServiceURL = serviceUrl,
                 AuthenticationRegion = region,
                 ForcePathStyle = forcePathStyle
-            }), bucketName));
+            };
+            configureClient?.Invoke(config);
+            return new GarageBucket(new AmazonS3Client(accessKeyId, secretAccessKey, config), bucketName);
+        });
 
         if (addHealthCheck)
         {

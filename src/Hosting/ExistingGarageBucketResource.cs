@@ -17,6 +17,6 @@ public sealed class ExistingGarageBucketResource : Resource, IResourceWithParent
     public ExistingGarageResource Parent { get; }
 
     public ReferenceExpression ConnectionStringExpression => GarageBucketResource.CreateConnectionString(
-        ReferenceExpression.Create($"{Parent.ServiceUrl}"), Parent.AccessKeyId, Parent.SecretAccessKey,
-        ReferenceExpression.Create($"{Parent.Region}"), BucketName);
+        GarageBucketResource.Quoted(Parent.ServiceUrl), Parent.AccessKeyId, Parent.SecretAccessKey,
+        GarageBucketResource.Quoted(Parent.Region), BucketName);
 }

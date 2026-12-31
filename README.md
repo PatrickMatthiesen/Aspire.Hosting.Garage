@@ -51,6 +51,13 @@ app.Run();
 
 Each name gets a keyed singleton. The host disposes its S3 client on shutdown. Register additional buckets with separate calls to `AddGarageBucket`. Outside a request, resolve a bucket with `services.GetRequiredKeyedService<GarageBucket>("photos")`.
 
+To customize the AWS SDK client, pass a callback at registration. It runs once when the keyed client is created, after the connection settings are applied.
+
+```csharp
+builder.AddGarageBucket("avatars", configureClient: config =>
+    config.RequestChecksumCalculation = Amazon.Runtime.RequestChecksumCalculation.WHEN_REQUIRED);
+```
+
 Health checks are off by default. When enabled, `garage-photos` sends a signed `HeadBucket` request when the health check runs. The key must have access to the bucket. A successful check doesn't verify write access.
 
 ## Existing Garage
@@ -83,8 +90,10 @@ var archive = builder.AddExistingGarage("archive-storage", url, region,
 Both modes provide `ConnectionStrings:photos` with the same fields in the same order. For example, with placeholder credentials and region `garage` the value is
 
 ```text
-ServiceUrl=https://s3.example.org:9443;AccessKeyId=example;SecretAccessKey=example;Region=garage;ForcePathStyle=true;BucketName=place-photos
+ServiceUrl="https://s3.example.org:9443";AccessKeyId="example";SecretAccessKey="example";Region="garage";ForcePathStyle=true;BucketName=place-photos
 ```
+
+Parse the string with `DbConnectionStringBuilder` so parameter values can contain semicolons. Aspire runs escape embedded double quotes automatically. Published templates substitute values after the AppHost exits. For existing storage, double any embedded double quotes in the raw deployment inputs or supply a complete connection string via `AddConnectionString`.
 
 `WithReference` supplies configuration only. Aspire skips `WaitFor` on existing servers and buckets because they have no startup or health check. Let the consumer handle retries or check S3 access if availability matters at startup. If you already have the complete connection string in AppHost configuration, `builder.AddConnectionString("photos")` with `WithReference` also works.
 

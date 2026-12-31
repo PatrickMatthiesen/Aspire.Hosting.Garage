@@ -1,7 +1,9 @@
+using System.Data.Common;
 using System.Text.Json;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -9,6 +11,31 @@ namespace Garage.Hosting.Tests;
 
 public sealed class ExistingGarageTests
 {
+    [Fact]
+    public async Task ExistingParametersRoundTripThroughTheClient()
+    {
+        var builder = DistributedApplication.CreateBuilder();
+        const string secret = "test;secret-key'\" ";
+        builder.Configuration["Parameters:existing-storage-url"] = "https://s3.example.test/path;part";
+        builder.Configuration["Parameters:existing-storage-region"] = "garage";
+        builder.Configuration["Parameters:existing-storage-access-key-id"] = "id;with=delimiter";
+        builder.Configuration["Parameters:existing-storage-secret-access-key"] = secret;
+        var photos = builder.AddExistingGarage("storage").AddBucket("photos", "trip-photos");
+        var consumer = builder.AddExecutable("consumer", "dotnet", ".").WithReference(photos);
+        using var app = builder.Build();
+        var execution = await ExecutionConfigurationBuilder.Create(consumer.Resource)
+            .WithEnvironmentVariablesConfig()
+            .BuildAsync(new(DistributedApplicationOperation.Run), NullLogger.Instance, CancellationToken.None);
+        var connection = execution.EnvironmentVariables.ToDictionary()["ConnectionStrings__photos"];
+        var client = Host.CreateApplicationBuilder();
+        client.Configuration["ConnectionStrings:photos"] = connection;
+        client.AddGarageBucket("photos");
+        var values = new DbConnectionStringBuilder { ConnectionString = connection };
+        Assert.Equal(secret, values["SecretAccessKey"]);
+        Assert.Equal("id;with=delimiter", values["AccessKeyId"]);
+        Assert.Equal("https://s3.example.test/path;part", values["ServiceUrl"]);
+    }
+
     [Fact]
     public async Task ManifestPublishesBucketAndParametersWithoutAServer()
     {
@@ -93,7 +120,7 @@ public sealed class ExistingGarageTests
             .WithEnvironmentVariablesConfig()
             .BuildAsync(new(DistributedApplicationOperation.Run), NullLogger.Instance, CancellationToken.None);
         var environment = execution.EnvironmentVariables.ToDictionary();
-        const string prefix = "ServiceUrl=https://s3.example.test:9443;AccessKeyId=test-id;SecretAccessKey=test-secret;Region=private-region;ForcePathStyle=true;BucketName=";
+        const string prefix = "ServiceUrl=\"https://s3.example.test:9443\";AccessKeyId=\"test-id\";SecretAccessKey=\"test-secret\";Region=\"private-region\";ForcePathStyle=true;BucketName=";
         Assert.Equal(prefix + "trip-photos", environment["ConnectionStrings__photos"]);
         Assert.Equal(prefix + "private-documents", environment["ConnectionStrings__documents"]);
     }
